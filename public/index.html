@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taller Line — tablero en vivo</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e8eaf0; --muted:#8b93a7; --accent:#ffb020; --ok:#3ecf8e; --blue:#5aa2ff; --red:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:16px; padding:16px 24px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:20px; margin:0; }
+  header .phone { color:var(--accent); font-weight:600; font-size:18px; }
+  header .live { margin-left:auto; font-size:13px; color:var(--muted); }
+  header .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--red); margin-right:6px; vertical-align:middle; }
+  header .dot.on { background:var(--ok); }
+  main { display:grid; grid-template-columns: minmax(320px, 1fr) 2fr; gap:16px; padding:16px 24px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; min-height:200px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); margin:0 0 10px; }
+  .call { border:1px solid var(--line); border-radius:10px; padding:10px; margin-bottom:10px; }
+  .call .meta { font-size:12px; color:var(--muted); margin-bottom:6px; display:flex; gap:8px; }
+  .badge { font-size:11px; padding:1px 7px; border-radius:99px; background:#2a3140; }
+  .badge.staff { background:#3b2f12; color:var(--accent); }
+  .badge.active { background:#123326; color:var(--ok); }
+  .line { font-size:14px; margin:4px 0; line-height:1.35; }
+  .line.caller::before { content:"📞 "; }
+  .line.agent { color:#cfe3ff; }
+  .line.agent::before { content:"🤖 "; }
+  .line.tool { color:var(--muted); font-size:12px; font-family: ui-monospace, monospace; }
+  .board { display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; }
+  .col h3 { font-size:13px; margin:0 0 8px; color:var(--muted); }
+  .order { background:#1e222b; border:1px solid var(--line); border-radius:10px; padding:9px; margin-bottom:8px; transition: box-shadow .4s, border-color .4s; }
+  .order.flash { border-color:var(--accent); box-shadow:0 0 0 2px rgba(255,176,32,.35); }
+  .order .id { font-weight:700; color:var(--accent); }
+  .order .rush { color:var(--red); font-size:11px; font-weight:700; margin-left:6px; }
+  .order .who { font-size:13px; }
+  .order .desc { font-size:12px; color:var(--muted); margin-top:3px; }
+  .order .total { font-size:12px; margin-top:4px; }
+  .empty { color:var(--muted); font-size:13px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } .board { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="biz">Taller Line</h1>
+  <span class="phone" id="phone"></span>
+  <span class="live"><span class="dot" id="dot"></span><span id="status">conectando…</span></span>
+</header>
+<main>
+  <section>
+    <h2>Llamadas en vivo</h2>
+    <div id="calls"><p class="empty">Todavía no hay llamadas. Llama al número de arriba.</p></div>
+  </section>
+  <section>
+    <h2>Órdenes</h2>
+    <div class="board" id="board"></div>
+  </section>
+</main>
+<script>
+const COLS = [["received","Recibidas"],["in_production","En producción"],["ready","Listas"],["delivered","Entregadas"]];
+const orders = new Map();
+const calls = new Map();
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+function renderBoard(flashId) {
+  const board = $("board");
+  board.replaceChildren();
+  for (const [status, label] of COLS) {
+    const col = el("div", "col");
+    const list = [...orders.values()].filter(o => o.status === status).sort((a,b) => b.updatedAt.localeCompare(a.updatedAt));
+    col.append(el("h3", null, `${label} (${list.length})`));
+    if (!list.length) col.append(el("p", "empty", "—"));
+    for (const o of list) {
+      const card = el("div", "order" + (o.id === flashId ? " flash" : ""));
+      const head = el("div"); head.append(el("span", "id", "#" + o.id)); if (o.rush) head.append(el("span", "rush", "URGENTE"));
+      card.append(head, el("div", "who", o.customerName), el("div", "desc", o.description || o.product));
+      if (o.total != null) card.append(el("div", "total", `${o.total} USD`));
+      for (const n of (o.notes || []).slice(-1)) card.append(el("div", "desc", "📝 " + n.text));
+      col.append(card);
+    }
+    board.append(col);
+  }
+  if (flashId) setTimeout(() => document.querySelectorAll(".order.flash").forEach(e => e.classList.remove("flash")), 2500);
+}
+
+function callBox(e) {
+  let c = calls.get(e.callSid);
+  if (!c) {
+    const box = el("div", "call");
+    const meta = el("div", "meta");
+    const role = el("span", "badge" + (e.role === "staff" ? " staff" : ""), e.role === "staff" ? "Personal del taller" : "Cliente");
+    const state = el("span", "badge active", "en curso");
+    meta.append(el("span", null, e.caller || "número oculto"), role, state);
+    const lines = el("div");
+    box.append(meta, lines);
+    const list = $("calls");
+    if (list.querySelector(".empty")) list.replaceChildren();
+    list.prepend(box);
+    c = { box, lines, state, partial: null };
+    calls.set(e.callSid, c);
+  }
+  return c;
+}
+
+function onCall(e) {
+  const c = callBox(e);
+  if (e.type === "agent_delta") {
+    if (!c.partial) { c.partial = el("div", "line agent", ""); c.lines.append(c.partial); }
+    c.partial.textContent += e.text;
+  } else if (e.type === "transcript") {
+    if (e.speaker === "agent") { if (c.partial) { c.partial.textContent = e.text; c.partial = null; } else c.lines.append(el("div", "line agent", e.text)); }
+    else { c.partial = null; c.lines.append(el("div", "line caller", e.text)); }
+  } else if (e.type === "tool") {
+    c.partial = null;
+    c.lines.append(el("div", "line tool", `⚙ ${e.name}(${JSON.stringify(e.args)})`));
+  } else if (e.type === "interrupted") {
+    if (c.partial) { c.partial.textContent += " …"; c.partial = null; }
+  } else if (e.type === "call_ended") {
+    c.state.textContent = "terminada"; c.state.className = "badge";
+  }
+}
+
+async function load() {
+  const list = await fetch("/api/orders").then(r => r.json());
+  list.forEach(o => orders.set(o.id, o));
+  renderBoard();
+}
+
+function connect() {
+  const es = new EventSource("/events");
+  es.addEventListener("hello", (m) => {
+    const d = JSON.parse(m.data);
+    $("biz").textContent = `${d.business} · Taller Line`;
+    $("phone").textContent = d.phone || "";
+    $("dot").classList.add("on"); $("status").textContent = "en vivo";
+  });
+  es.addEventListener("order", (m) => { const e = JSON.parse(m.data); orders.set(e.order.id, e.order); renderBoard(e.order.id); });
+  es.addEventListener("call", (m) => onCall(JSON.parse(m.data)));
+  es.onerror = () => { $("dot").classList.remove("on"); $("status").textContent = "reconectando…"; };
+}
+
+load().then(connect);
+</script>
+</body>
+</html>
